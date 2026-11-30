@@ -8,6 +8,7 @@ import route from '../routes/route'
 import trip from '../routes/trip'
 import user from '../routes/users'
 import auth from '../routes/auth'
+import chat from '../routes/chat'
 
 export default function (app: Application): void {
   app.use(
@@ -26,5 +27,6 @@ export default function (app: Application): void {
   app.use('/api/v1/booking', booking)
   app.use('/api/v1/bus', bus)
   app.use('/api/v1/payment', payment)
+  app.use('/api/v1/chat', chat)
 }
 
