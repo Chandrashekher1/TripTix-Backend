@@ -13,6 +13,7 @@ const seat_1 = require("../models/seat");
 const routes_1 = require("../models/routes");
 const trip_1 = require("../models/trip");
 const booking_1 = require("../models/booking");
+const security_1 = require("../middleware/security");
 const router = express_1.default.Router();
 function normalizeBoolean(value) {
     if (value === true || value === 'true')
@@ -71,15 +72,15 @@ router.get('/track', async (req, res) => {
         }
         else {
             // 2. Search bus by bus number (case-insensitive)
+            const safeQuery = (0, security_1.escapeRegex)(query);
             busDoc = await buses_1.default.findOne({
-                busNumber: { $regex: new RegExp(`^${query}$`, 'i') },
+                busNumber: { $regex: new RegExp(`^${safeQuery}$`, 'i') },
             }).populate('routesId');
             if (!busDoc) {
-                // Also try partial match on busNumber or operator if exact didn't match
                 busDoc = await buses_1.default.findOne({
                     $or: [
-                        { busNumber: { $regex: query, $options: 'i' } },
-                        { operator: { $regex: query, $options: 'i' } },
+                        { busNumber: { $regex: new RegExp(safeQuery, 'i') } },
+                        { operator: { $regex: new RegExp(safeQuery, 'i') } },
                     ],
                 }).populate('routesId');
             }
@@ -182,9 +183,10 @@ router.get('/', async (req, res) => {
         if (!origin || !destination) {
             return res.status(400).json({ message: 'Missing required fields: origin, destination' });
         }
-        const normalizedOrigin = origin.trim().toLowerCase();
-        const normalizedDestination = destination.trim().toLowerCase();
-        const route = await routes_1.Routes.findOne({ origin: normalizedOrigin, destination: normalizedDestination });
+        const route = await routes_1.Routes.findOne({
+            origin: origin.trim(),
+            destination: destination.trim(),
+        }).collation({ locale: 'en', strength: 2 });
         if (!route)
             return res.status(404).json({ message: 'Route not found' });
         const rawBuses = await buses_1.default.find({ routesId: route._id }).populate('routesId');
@@ -248,8 +250,7 @@ router.post('/', [auth_1.default, admin_1.default], storage_1.uploadMultiple, as
             images: image,
         });
         bus = await bus.save();
-        console.log(bus);
-        return res.status(200).json({ success: true, message: 'Bus added successfully', data: bus });
+        return res.status(201).json({ success: true, message: 'Bus added successfully', data: bus });
     }
     catch (err) {
         const error = err;
@@ -317,8 +318,7 @@ router.delete('/:id', [auth_1.default, admin_1.default], async (req, res) => {
         const bus = await buses_1.default.findByIdAndDelete(req.params.id);
         if (!bus)
             return res.status(400).json({ message: 'No bus found with this Id' });
-        console.log(bus);
-        return res.send(bus);
+        return res.status(200).json({ success: true, message: 'Bus deleted successfully' });
     }
     catch (err) {
         const error = err;

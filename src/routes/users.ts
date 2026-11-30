@@ -18,18 +18,22 @@ router.get('/me', auth, async (req: AuthRequest, res: Response) => {
   }
 })
 
-// GET /user/:id — get user by id
+// GET /user/:id — admin or self only
 router.get('/user/:id', auth, async (req: AuthRequest, res: Response) => {
   try {
+    if (req.user!._id.toString() !== req.params.id && !req.user!.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Access denied.' })
+    }
     const user = await Users.findById(req.params.id).select('-password')
-    res.status(200).json({ success: true, data: user })
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' })
+    return res.status(200).json({ success: true, data: user })
   } catch (error) {
     const err = error as Error
-    res.status(500).json({ success: false, message: err.message })
+    return res.status(500).json({ success: false, message: err.message })
   }
 })
 
-// POST /signup — register new user
+// POST /signup
 router.post('/signup', async (req: AuthRequest, res: Response) => {
   try {
     const { error } = validateSignup(req.body)
@@ -55,6 +59,10 @@ router.post('/signup', async (req: AuthRequest, res: Response) => {
     return res.status(201).header('Authorization', token).json({
       success: true,
       token,
+      _id: user.id,
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
       isAdmin: user.isAdmin,
       message: 'User registered successfully.',
     })
@@ -64,13 +72,14 @@ router.post('/signup', async (req: AuthRequest, res: Response) => {
   }
 })
 
-// PUT /:id — full update user
+// PUT /:id — full update (self only)
 router.put('/:id', auth, async (req: AuthRequest, res: Response) => {
   try {
-    const { error } = validateUserUpdate(req.body)
-    if (error) {
-      return res.status(400).json({ success: false, message: error.details[0].message })
+    if (req.user!._id.toString() !== req.params.id && !req.user!.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Access denied.' })
     }
+    const { error } = validateUserUpdate(req.body)
+    if (error) return res.status(400).json({ success: false, message: error.details[0].message })
 
     const user = await Users.findByIdAndUpdate(
       req.params.id,
@@ -79,7 +88,6 @@ router.put('/:id', auth, async (req: AuthRequest, res: Response) => {
     ).select('-password')
 
     if (!user) return res.status(404).json({ success: false, message: 'User not found' })
-
     return res.status(200).json({ success: true, message: 'User updated', data: user })
   } catch (error) {
     const err = error as Error
@@ -87,24 +95,24 @@ router.put('/:id', auth, async (req: AuthRequest, res: Response) => {
   }
 })
 
-// PATCH /:id — partial update user
+// PATCH /:id — partial update (self only)
 router.patch('/:id', auth, async (req: AuthRequest, res: Response) => {
   try {
-    const updateData: Record<string, unknown> = {
-      name: req.body.name,
-      email: req.body.email,
-      phone: req.body.phone,
+    if (req.user!._id.toString() !== req.params.id && !req.user!.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Access denied.' })
     }
 
+    const updateData: Record<string, unknown> = {}
+    if (req.body.name) updateData.name = req.body.name
+    if (req.body.email) updateData.email = req.body.email
+    if (req.body.phone) updateData.phone = req.body.phone
     if (req.body.password) {
       const salt = await bcrypt.genSalt(10)
       updateData.password = await bcrypt.hash(req.body.password as string, salt)
     }
 
     const user = await Users.findByIdAndUpdate(req.params.id, updateData, { new: true }).select('-password')
-
     if (!user) return res.status(404).json({ success: false, message: 'User not found' })
-
     return res.status(200).json({ success: true, message: 'User updated', data: user })
   } catch (error) {
     const err = error as Error

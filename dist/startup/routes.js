@@ -13,6 +13,7 @@ const route_1 = __importDefault(require("../routes/route"));
 const trip_1 = __importDefault(require("../routes/trip"));
 const users_1 = __importDefault(require("../routes/users"));
 const auth_1 = __importDefault(require("../routes/auth"));
+const chat_1 = __importDefault(require("../routes/chat"));
 function default_1(app) {
     app.use(express_1.default.json({
         verify: (req, _res, buf) => {
@@ -28,5 +29,6 @@ function default_1(app) {
     app.use('/api/v1/booking', booking_1.default);
     app.use('/api/v1/bus', buses_1.default);
     app.use('/api/v1/payment', payment_1.default);
+    app.use('/api/v1/chat', chat_1.default);
 }
 //# sourceMappingURL=routes.js.map

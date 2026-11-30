@@ -9,6 +9,7 @@ import { Routes } from '../models/routes'
 import { Trip } from '../models/trip'
 import { Booking } from '../models/booking'
 import { AuthRequest } from '../types'
+import { escapeRegex } from '../middleware/security'
 
 const router = express.Router()
 
@@ -71,16 +72,16 @@ router.get('/track', async (req: AuthRequest, res: Response) => {
       tripDoc = bookingDoc.tripId
     } else {
       // 2. Search bus by bus number (case-insensitive)
+      const safeQuery = escapeRegex(query)
       busDoc = await BusModel.findOne({
-        busNumber: { $regex: new RegExp(`^${query}$`, 'i') },
+        busNumber: { $regex: new RegExp(`^${safeQuery}$`, 'i') },
       }).populate('routesId')
 
       if (!busDoc) {
-        // Also try partial match on busNumber or operator if exact didn't match
         busDoc = await BusModel.findOne({
           $or: [
-            { busNumber: { $regex: query, $options: 'i' } },
-            { operator: { $regex: query, $options: 'i' } },
+            { busNumber: { $regex: new RegExp(safeQuery, 'i') } },
+            { operator: { $regex: new RegExp(safeQuery, 'i') } },
           ],
         }).populate('routesId')
       }
@@ -190,10 +191,10 @@ router.get('/', async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: 'Missing required fields: origin, destination' })
     }
 
-    const normalizedOrigin = origin.trim().toLowerCase()
-    const normalizedDestination = destination.trim().toLowerCase()
-
-    const route = await Routes.findOne({ origin: normalizedOrigin, destination: normalizedDestination })
+    const route = await Routes.findOne({
+      origin: origin.trim(),
+      destination: destination.trim(),
+    }).collation({ locale: 'en', strength: 2 })
     if (!route) return res.status(404).json({ message: 'Route not found' })
 
     const rawBuses = await BusModel.find({ routesId: route._id }).populate('routesId')
@@ -270,8 +271,7 @@ router.post('/', [auth, admin], uploadMultiple, async (req: AuthRequest, res: Re
     })
 
     bus = await bus.save()
-    console.log(bus)
-    return res.status(200).json({ success: true, message: 'Bus added successfully', data: bus })
+    return res.status(201).json({ success: true, message: 'Bus added successfully', data: bus })
   } catch (err) {
     const error = err as Error
     console.error(error)
@@ -341,8 +341,7 @@ router.delete('/:id', [auth, admin], async (req: AuthRequest, res: Response) => 
   try {
     const bus = await BusModel.findByIdAndDelete(req.params.id)
     if (!bus) return res.status(400).json({ message: 'No bus found with this Id' })
-    console.log(bus)
-    return res.send(bus)
+    return res.status(200).json({ success: true, message: 'Bus deleted successfully' })
   } catch (err) {
     const error = err as Error
     return res.status(500).json({ success: false, message: 'Internal server error', error: error.message })
