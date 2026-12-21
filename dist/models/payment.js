@@ -39,6 +39,7 @@ const PaymentSchema = new mongoose_1.Schema({
     userId: { type: mongoose_1.Schema.Types.ObjectId, required: true, ref: 'users' },
     tripId: { type: mongoose_1.Schema.Types.ObjectId, required: true, ref: 'Trip' },
     seatIds: [{ type: mongoose_1.Schema.Types.ObjectId, required: true, ref: 'TripSeat' }],
+    lockId: { type: String },
     bookingId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'Booking' },
     amountPaise: { type: Number, required: true, min: 1 },
     currency: { type: String, required: true, enum: ['INR'], default: 'INR' },
@@ -47,10 +48,16 @@ const PaymentSchema = new mongoose_1.Schema({
     status: {
         type: String,
         required: true,
-        enum: ['pending', 'completed', 'failed', 'partially_refunded', 'refunded'],
+        enum: ['pending', 'completed', 'failed', 'refund_pending', 'refund_failed', 'partially_refunded', 'refunded'],
         default: 'pending',
     },
     refundedAmountPaise: { type: Number, default: 0 },
+    capturedAmountPaise: Number,
+    reconciliationReason: String,
+    reconciliationRefundAmountPaise: Number,
+    reconciliationRefundId: String,
+    reconciliationError: String,
+    reconciliationAttemptedAt: Date,
     refunds: [
         {
             razorpayRefundId: { type: String, required: true },
@@ -67,5 +74,6 @@ const PaymentSchema = new mongoose_1.Schema({
         },
     ],
 }, { timestamps: true });
+PaymentSchema.index({ status: 1, reconciliationAttemptedAt: 1 });
 exports.PaymentModel = mongoose_1.default.model('payment', PaymentSchema);
 //# sourceMappingURL=payment.js.map

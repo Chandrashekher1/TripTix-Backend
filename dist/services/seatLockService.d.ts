@@ -19,7 +19,7 @@ export declare function lockSeats(tripId: string, seatIds: string[], userId: str
     now?: Date;
     ttlMs?: number;
 }): Promise<LockResult>;
-export declare function unlockSeats(tripId: string, seatIds: string[], userId: string): Promise<string[]>;
+export declare function unlockSeats(tripId: string, seatIds: string[], userId: string, lockId?: string): Promise<string[]>;
 export declare function releaseExpiredLock(seatId: Types.ObjectId | string, lockId: string, now?: Date): Promise<boolean>;
 export declare function releaseExpiredLocks(now?: Date): Promise<ReleasedLocks[]>;
 //# sourceMappingURL=seatLockService.d.ts.map

@@ -48,86 +48,95 @@ const tripSeat_1 = require("../models/tripSeat");
 const booking_1 = require("../models/booking");
 const socket_1 = require("./socket");
 const router = express_1.default.Router();
-/**
- * Shared atomic fulfillment function used by both client /verify and server-to-server /webhook.
- * Ensures strict idempotency: if already fulfilled, skips writes and returns existing booking.
- */
+/** Shared captured-payment fulfillment for both verification and webhooks. */
 async function fulfillPayment({ orderId, paymentId, passengerDetails, }) {
-    const payment = await payment_1.PaymentModel.findOne({ razorpayOrderId: orderId });
-    if (!payment) {
-        return { success: false, code: 'PAYMENT_NOT_FOUND', message: 'Payment record not found for this order.' };
+    const gatewayPayment = await razorpay_1.default.payments.fetch(paymentId);
+    if (gatewayPayment.id !== paymentId || gatewayPayment.order_id !== orderId) {
+        return { success: false, code: 'PAYMENT_MISMATCH', message: 'Payment does not belong to this order.' };
     }
-    // Idempotency: if already completed, return existing booking without duplicate writes
-    if (payment.status === 'completed') {
-        const existingBooking = payment.bookingId ? await booking_1.Booking.findById(payment.bookingId) : null;
-        return {
-            success: true,
-            message: 'Payment was already verified and booking confirmed.',
-            booking: existingBooking,
-            payment,
-            alreadyProcessed: true,
-        };
-    }
+    const capturedAmount = Number(gatewayPayment.amount);
     const session = await mongoose_1.default.startSession();
-    let bookingDoc = null;
+    let result;
     try {
-        await session.withTransaction(async () => {
-            const trip = await trip_1.Trip.findById(payment.tripId).session(session);
-            if (!trip) {
-                throw new Error('Associated trip not found.');
+        result = await session.withTransaction(async () => {
+            // Read fresh state on every transaction retry, including after a competing webhook commits.
+            const payment = await payment_1.PaymentModel.findOne({ razorpayOrderId: orderId }).session(session);
+            if (!payment) {
+                return { success: false, code: 'PAYMENT_NOT_FOUND', message: 'Payment record not found for this order.' };
             }
-            const finalPassengers = passengerDetails && passengerDetails.length > 0
-                ? passengerDetails
-                : payment.passengerDetails && payment.passengerDetails.length > 0
-                    ? payment.passengerDetails
-                    : [];
-            const [createdBooking] = await booking_1.Booking.create([
-                {
+            if (payment.bookingId || ['completed', 'refund_pending', 'refund_failed', 'refunded', 'partially_refunded'].includes(payment.status)) {
+                if (payment.razorpayPaymentId !== paymentId) {
+                    return { success: false, code: 'PAYMENT_MISMATCH', message: 'Another payment was already recorded for this order.' };
+                }
+                const booking = payment.bookingId ? await booking_1.Booking.findById(payment.bookingId).session(session) : null;
+                return booking
+                    ? { success: true, message: 'Payment was already processed.', payment, booking, alreadyProcessed: true }
+                    : { success: false, code: payment.status.toUpperCase(), message: 'Booking could not be confirmed. Refund status: ' + payment.status, payment, alreadyProcessed: true };
+            }
+            if ((!gatewayPayment.captured && gatewayPayment.status !== 'refunded') || !['captured', 'refunded'].includes(gatewayPayment.status)) {
+                return { success: false, code: 'PAYMENT_NOT_CAPTURED', message: 'Payment capture has not been confirmed.' };
+            }
+            if (!Number.isSafeInteger(capturedAmount) || capturedAmount <= 0) {
+                return { success: false, code: 'PAYMENT_MISMATCH', message: 'Gateway returned an invalid payment amount.' };
+            }
+            const trip = await trip_1.Trip.findById(payment.tripId).session(session);
+            const seatFilter = {
+                _id: { $in: payment.seatIds },
+                tripId: payment.tripId,
+                status: 'locked',
+                lockedBy: payment.userId,
+                lockedUntil: { $gt: new Date() },
+                ...(payment.lockId ? { lockId: payment.lockId } : {}),
+            };
+            const eligibleSeats = await tripSeat_1.TripSeat.countDocuments(seatFilter).session(session);
+            const amountMatches = capturedAmount === payment.amountPaise && gatewayPayment.currency === payment.currency;
+            const hasRefund = gatewayPayment.status === 'refunded' || Number(gatewayPayment.amount_refunded ?? 0) > 0;
+            if (!amountMatches || hasRefund || !trip || !payment.seatIds.length || eligibleSeats !== payment.seatIds.length) {
+                // Persist the captured payment and refund intent atomically. The worker performs the external refund.
+                payment.status = 'refund_pending';
+                payment.razorpayPaymentId = paymentId;
+                payment.capturedAmountPaise = capturedAmount;
+                payment.reconciliationReason = !amountMatches ? 'PAYMENT_AMOUNT_OR_CURRENCY_MISMATCH' : hasRefund ? 'PAYMENT_ALREADY_REFUNDED' : 'RESERVATION_UNAVAILABLE';
+                await payment.save({ session });
+                return { success: false, code: 'REFUND_PENDING', message: 'Booking could not be confirmed. Refund reconciliation has been scheduled.', payment };
+            }
+            // Acquire a write on the Payment before creating a booking, so concurrent transactions conflict here.
+            payment.status = 'completed';
+            payment.razorpayPaymentId = paymentId;
+            payment.capturedAmountPaise = capturedAmount;
+            await payment.save({ session });
+            const bookingId = new mongoose_1.Types.ObjectId();
+            const bookedSeats = await tripSeat_1.TripSeat.updateMany(seatFilter, { $set: { status: 'booked', bookingId, lockedBy: null, lockedUntil: null, lockId: null } }, { session });
+            if (bookedSeats.modifiedCount !== payment.seatIds.length)
+                throw new Error('Reservation changed during fulfillment. Retry verification.');
+            const [booking] = await booking_1.Booking.create([{
+                    _id: bookingId,
                     userId: payment.userId,
                     busId: trip.busId,
                     tripId: payment.tripId,
                     seatIds: payment.seatIds,
-                    passengerDetails: finalPassengers,
+                    passengerDetails: payment.passengerDetails?.length ? payment.passengerDetails : passengerDetails || [],
                     status: 'confirmed',
                     razorpayOrderId: orderId,
                     razorpayPaymentId: paymentId,
-                },
-            ], { session });
-            bookingDoc = createdBooking;
-            payment.status = 'completed';
-            payment.razorpayPaymentId = paymentId;
-            payment.bookingId = createdBooking._id;
+                }], { session });
+            payment.bookingId = booking._id;
             await payment.save({ session });
-            await tripSeat_1.TripSeat.updateMany({
-                _id: { $in: payment.seatIds },
-                tripId: payment.tripId,
-            }, {
-                $set: {
-                    status: 'booked',
-                    lockedBy: null,
-                    lockedUntil: null,
-                    lockId: null,
-                },
-            }, { session });
+            return { success: true, message: 'Payment verified and booking confirmed successfully.', booking, payment };
         });
     }
     finally {
         await session.endSession();
     }
-    // Real-time broadcast to all viewers on this trip
-    if (global.io) {
+    if (result.success && !result.alreadyProcessed && result.payment && global.io) {
+        const payment = result.payment;
         global.io.to((0, socket_1.tripRoom)(payment.tripId.toString())).emit('seatsUpdated', {
             tripId: payment.tripId.toString(),
-            seatIds: payment.seatIds.map((id) => id.toString()),
+            seatIds: payment.seatIds.map(id => id.toString()),
             status: 'booked',
         });
     }
-    return {
-        success: true,
-        message: 'Payment verified and booking confirmed successfully.',
-        booking: bookingDoc,
-        payment,
-    };
+    return result;
 }
 // POST /create-order — create Razorpay order and pending Payment record
 router.post('/create-order', auth_1.default, async (req, res) => {
@@ -136,10 +145,7 @@ router.post('/create-order', auth_1.default, async (req, res) => {
         if (!userId || !(0, mongoose_1.isValidObjectId)(userId)) {
             return res.status(401).json({ success: false, message: 'Unauthorized. Please login again.' });
         }
-        const { amount, tripId, seatIds, passengerDetails } = req.body;
-        if (!amount || typeof amount !== 'number' || amount <= 0) {
-            return res.status(400).json({ success: false, message: 'A valid positive amount is required.' });
-        }
+        const { tripId, seatIds, passengerDetails } = req.body;
         if (!tripId || !(0, mongoose_1.isValidObjectId)(tripId)) {
             return res.status(400).json({ success: false, message: 'A valid tripId is required.' });
         }
@@ -149,11 +155,15 @@ router.post('/create-order', auth_1.default, async (req, res) => {
         // Verify trip exists (populate bus & route for Razorpay notes)
         const trip = await trip_1.Trip.findById(tripId).populate({
             path: 'busId',
-            select: 'operator busNumber routesId',
+            select: 'operator busNumber routesId price',
             populate: { path: 'routesId', select: 'origin destination' },
         });
         if (!trip) {
             return res.status(404).json({ success: false, message: 'Trip not found.' });
+        }
+        const bus = trip.busId;
+        if (!bus) {
+            return res.status(404).json({ success: false, message: 'Bus not found.' });
         }
         // Verify seats belong to this trip (populate physical seatNumber for Razorpay notes)
         const tripSeats = await tripSeat_1.TripSeat.find({
@@ -163,12 +173,15 @@ router.post('/create-order', auth_1.default, async (req, res) => {
         if (tripSeats.length !== seatIds.length) {
             return res.status(400).json({ success: false, message: 'One or more seats do not belong to this trip.' });
         }
-        // Check if any seats are already booked
-        const alreadyBooked = tripSeats.some((s) => s.status === 'booked');
-        if (alreadyBooked) {
-            return res.status(400).json({ success: false, message: 'One or more selected seats are already booked.' });
+        const lockId = tripSeats[0]?.lockId;
+        if (!lockId || tripSeats.some(s => s.status !== 'locked' || String(s.lockedBy) !== String(userId) || !s.lockedUntil || s.lockedUntil <= new Date() || s.lockId !== lockId)) {
+            return res.status(409).json({ success: false, message: 'Your seat reservation is no longer active.' });
         }
-        const amountPaise = Math.round(amount * 100);
+        const farePaise = Math.round(bus.price * 100);
+        const amountPaise = farePaise * tripSeats.length;
+        if (typeof bus.price !== 'number' || !Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+            return res.status(409).json({ success: false, message: 'The bus fare is invalid. Please contact support.' });
+        }
         const seatObjectIds = seatIds.map((id) => new mongoose_1.Types.ObjectId(id));
         // 30 minutes order reuse window
         const ORDER_REUSE_TTL_MS = 30 * 60 * 1000;
@@ -186,13 +199,18 @@ router.post('/create-order', auth_1.default, async (req, res) => {
             tripId: new mongoose_1.Types.ObjectId(tripId),
             seatIds: { $all: seatObjectIds, $size: seatObjectIds.length },
             amountPaise,
-            status: 'pending',
+            lockId,
+            status: { $in: ['pending', 'failed'] },
             createdAt: { $gte: cutoffDate },
         }).sort({ createdAt: -1 });
         if (existingPayment) {
             try {
                 const existingOrder = await razorpay_1.default.orders.fetch(existingPayment.razorpayOrderId);
-                if (existingOrder && (existingOrder.status === 'created' || existingOrder.status === 'attempted')) {
+                if (existingOrder.status === 'paid') {
+                    return res.status(409).json({ success: false, message: 'Payment already received for this reservation. Booking confirmation is pending.' });
+                }
+                if (existingOrder && Number(existingOrder.amount) === amountPaise && existingOrder.currency === 'INR' &&
+                    (existingOrder.status === 'created' || existingOrder.status === 'attempted')) {
                     return res.status(200).json({
                         success: true,
                         id: existingOrder.id,
@@ -206,11 +224,11 @@ router.post('/create-order', auth_1.default, async (req, res) => {
                 }
             }
             catch (fetchErr) {
-                console.warn('Could not fetch existing Razorpay order, proceeding to create a new one:', fetchErr);
+                console.warn('Could not determine existing Razorpay order status:', fetchErr);
+                return res.status(503).json({ success: false, message: 'Could not verify the existing payment order. Please try again shortly.' });
             }
         }
         // 3. Otherwise create a new Razorpay Order (include bus & seat metadata in notes)
-        const bus = trip.busId;
         const seatNumbers = tripSeats.map((ts, idx) => ts.seatId?.seatNumber || `Seat ${idx + 1}`);
         const options = {
             amount: amountPaise,
@@ -230,6 +248,7 @@ router.post('/create-order', auth_1.default, async (req, res) => {
             userId: new mongoose_1.Types.ObjectId(userId),
             tripId: new mongoose_1.Types.ObjectId(tripId),
             seatIds: seatIds.map((id) => new mongoose_1.Types.ObjectId(id)),
+            lockId,
             amountPaise,
             currency: 'INR',
             razorpayOrderId: order.id,
@@ -288,15 +307,13 @@ router.post('/verify', auth_1.default, async (req, res) => {
             .update(`${orderId}|${paymentId}`)
             .digest('hex');
         if (expectedSignature !== signature) {
-            payment.status = 'failed';
-            payment.razorpayPaymentId = paymentId;
-            await payment.save();
             return res.status(400).json({ success: false, message: 'Invalid payment signature. Verification failed.' });
         }
         // Fulfill booking via shared idempotent function
         const result = await fulfillPayment({ orderId, paymentId, passengerDetails });
         if (!result.success) {
-            return res.status(500).json(result);
+            const status = result.code === 'PAYMENT_NOT_CAPTURED' || result.code === 'REFUND_PENDING' ? 202 : 409;
+            return res.status(status).json(result);
         }
         return res.status(200).json(result);
     }
@@ -334,17 +351,27 @@ router.post('/webhook', async (req, res) => {
             const orderEntity = req.body.payload?.order?.entity;
             const paymentEntity = req.body.payload?.payment?.entity;
             const orderId = orderEntity?.id || paymentEntity?.order_id;
-            const paymentId = paymentEntity?.id;
+            let paymentId = paymentEntity?.id;
+            if (orderId && !paymentId) {
+                const payments = await razorpay_1.default.orders.fetchPayments(orderId);
+                paymentId = payments.items.find(payment => payment.status === 'captured' || payment.status === 'refunded')?.id;
+            }
             if (orderId && paymentId) {
                 const result = await fulfillPayment({ orderId, paymentId });
                 console.log(`[Webhook] Fulfill result for ${orderId}:`, result.message);
+                if (!result.success && !['REFUND_PENDING', 'REFUND_FAILED', 'REFUNDED'].includes(result.code || '')) {
+                    return res.status(503).json({ success: false, message: result.message });
+                }
+            }
+            else {
+                return res.status(503).json({ success: false, message: 'Could not identify the captured payment yet.' });
             }
         }
         else if (event === 'payment.failed') {
             const paymentEntity = req.body.payload?.payment?.entity;
             const orderId = paymentEntity?.order_id;
             if (orderId) {
-                await payment_1.PaymentModel.updateOne({ razorpayOrderId: orderId, status: 'pending' }, { $set: { status: 'failed', razorpayPaymentId: paymentEntity?.id } });
+                await payment_1.PaymentModel.updateOne({ razorpayOrderId: orderId, status: 'pending' }, { $set: { status: 'failed' } });
                 console.log(`[Webhook] Marked payment as failed for order: ${orderId}`);
             }
         }

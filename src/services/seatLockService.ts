@@ -74,7 +74,7 @@ export async function lockSeats(
             { status: 'locked', lockedBy: userObjectId },
           ],
         },
-        { $set: { status: 'locked', lockedBy: userObjectId, lockedUntil, lockId } },
+        { $set: { status: 'locked', bookingId: null, lockedBy: userObjectId, lockedUntil, lockId } },
         { session }
       )
       if (result.modifiedCount !== seatObjectIds.length) {
@@ -90,7 +90,7 @@ export async function lockSeats(
 }
 
 
-export async function unlockSeats(tripId: string, seatIds: string[], userId: string): Promise<string[]> {
+export async function unlockSeats(tripId: string, seatIds: string[], userId: string, lockId?: string): Promise<string[]> {
   const { tripObjectId, seatObjectIds, userObjectId } = parseIds(tripId, seatIds, userId)
 
   const session = await mongoose.startSession()
@@ -102,6 +102,7 @@ export async function unlockSeats(tripId: string, seatIds: string[], userId: str
         tripId: tripObjectId,
         status: 'locked' as const,
         lockedBy: userObjectId,
+        ...(lockId ? { lockId } : {}),
       }
       const owned = await TripSeat.find(filter).select('_id').session(session).lean()
       if (owned.length === 0) {

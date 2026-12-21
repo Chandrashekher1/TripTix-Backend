@@ -50,7 +50,7 @@ const handleSocketConnection = (io) => {
         });
         socket.on('unlockSeats', async (payload, ack) => {
             try {
-                const released = await (0, seatLockService_1.unlockSeats)(payload?.tripId, payload?.seatIds, userId);
+                const released = await (0, seatLockService_1.unlockSeats)(payload?.tripId, payload?.seatIds, userId, payload?.lockId);
                 if (released.length > 0) {
                     io.to((0, exports.tripRoom)(payload.tripId)).emit('seatsUpdated', {
                         tripId: payload.tripId,

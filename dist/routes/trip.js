@@ -116,14 +116,20 @@ router.delete('/:id', [auth_1.default, admin_1.default], async (req, res) => {
     const session = await mongoose_1.default.startSession();
     try {
         let deleted = false;
+        let hasBookings = false;
         await session.withTransaction(async () => {
             const trip = await trip_1.Trip.findById(req.params.id).session(session);
             if (!trip)
+                return;
+            hasBookings = Boolean(await tripSeat_1.TripSeat.exists({ tripId: trip._id, status: 'booked' }).session(session));
+            if (hasBookings)
                 return;
             await tripSeat_1.TripSeat.deleteMany({ tripId: trip._id }).session(session);
             const result = await trip_1.Trip.deleteOne({ _id: trip._id }).session(session);
             deleted = result.deletedCount === 1;
         });
+        if (hasBookings)
+            return res.status(409).json({ message: 'Cannot delete a trip with booked seats or cancellations awaiting refund.' });
         if (!deleted)
             return res.status(404).json({ message: 'Trip not found.' });
         return res.json({ success: true, message: 'Trip deleted successfully.' });

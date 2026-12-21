@@ -7,6 +7,7 @@ export interface ITripSeat extends Document {
     lockedBy: Types.ObjectId | null;
     lockedUntil: Date | null;
     lockId: string | null;
+    bookingId?: Types.ObjectId | null;
     createdAt: Date;
     updatedAt: Date;
 }

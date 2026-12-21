@@ -90,7 +90,7 @@ async function lockSeats(tripId, seatIds, userId, options = {}) {
                     { status: 'locked', lockedUntil: { $lte: now } },
                     { status: 'locked', lockedBy: userObjectId },
                 ],
-            }, { $set: { status: 'locked', lockedBy: userObjectId, lockedUntil, lockId } }, { session });
+            }, { $set: { status: 'locked', bookingId: null, lockedBy: userObjectId, lockedUntil, lockId } }, { session });
             if (result.modifiedCount !== seatObjectIds.length) {
                 throw new SeatLockError('SEATS_UNAVAILABLE', 'One or more seats are no longer available.');
             }
@@ -101,7 +101,7 @@ async function lockSeats(tripId, seatIds, userId, options = {}) {
     }
     return { lockId, lockedUntil, seatIds: seatObjectIds.map((id) => id.toString()) };
 }
-async function unlockSeats(tripId, seatIds, userId) {
+async function unlockSeats(tripId, seatIds, userId, lockId) {
     const { tripObjectId, seatObjectIds, userObjectId } = parseIds(tripId, seatIds, userId);
     const session = await mongoose_1.default.startSession();
     try {
@@ -112,6 +112,7 @@ async function unlockSeats(tripId, seatIds, userId) {
                 tripId: tripObjectId,
                 status: 'locked',
                 lockedBy: userObjectId,
+                ...(lockId ? { lockId } : {}),
             };
             const owned = await tripSeat_1.TripSeat.find(filter).select('_id').session(session).lean();
             if (owned.length === 0) {

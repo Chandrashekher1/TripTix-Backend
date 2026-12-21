@@ -42,6 +42,7 @@ const TripSeatSchema = new mongoose_1.Schema({
     lockedBy: { type: mongoose_1.Schema.Types.ObjectId, ref: 'users', default: null },
     lockedUntil: { type: Date, default: null },
     lockId: { type: String, default: null },
+    bookingId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'Booking', default: null },
 }, { timestamps: true });
 TripSeatSchema.index({ tripId: 1, seatId: 1 }, { unique: true });
 TripSeatSchema.index({ status: 1, lockedUntil: 1 });

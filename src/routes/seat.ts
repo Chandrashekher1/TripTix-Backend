@@ -5,9 +5,46 @@ import admin from '../middleware/admin'
 import { Seat } from '../models/seat'
 import { TripSeat } from '../models/tripSeat'
 import { AuthRequest } from '../types'
+import { Trip } from '../models/trip'
+import { unlockSeats, SeatLockError } from '../services/seatLockService'
+import { tripRoom } from './socket'
 
 const router = express.Router()
 
+router.get('/reservations', auth, async (req: AuthRequest, res: Response) => {
+  try {
+    const seats = await TripSeat.find({ lockedBy: req.user!._id, status: 'locked', lockedUntil: { $gt: new Date() } })
+      .select('_id tripId lockId lockedUntil').lean()
+    const trips = await Trip.find({ _id: { $in: seats.map(seat => seat.tripId) } }).select('busId').lean()
+    const buses = new Map(trips.map(trip => [trip._id.toString(), trip.busId.toString()]))
+    const reservations = new Map<string, { tripId: string; busId: string; lockId: string; lockedUntil: Date; selectedSeats: string[] }>()
+    for (const seat of seats) {
+      const tripId = seat.tripId.toString()
+      const busId = buses.get(tripId)
+      if (!seat.lockId || !seat.lockedUntil || !busId) continue
+      const key = `${tripId}:${seat.lockId}`
+      const reservation = reservations.get(key) ?? { tripId, busId, lockId: seat.lockId, lockedUntil: seat.lockedUntil, selectedSeats: [] }
+      reservation.selectedSeats.push(seat._id.toString())
+      reservations.set(key, reservation)
+    }
+    return res.json({ success: true, data: [...reservations.values()] })
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Could not retrieve reservations.' })
+  }
+})
+
+router.post('/reservations/release', auth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { tripId, seatIds, lockId } = req.body ?? {}
+    if (typeof lockId !== 'string' || !lockId) return res.status(400).json({ success: false, message: 'A lock ID is required.' })
+    const released = await unlockSeats(tripId, seatIds, String(req.user!._id), lockId)
+    if (released.length) global.io?.to(tripRoom(tripId)).emit('seatsUpdated', { tripId, seatIds: released, status: 'available' })
+    return res.json({ success: true, seatIds: released })
+  } catch (err) {
+    if (err instanceof SeatLockError) return res.status(400).json({ success: false, message: err.message })
+    return res.status(500).json({ success: false, message: 'Could not release reservation.' })
+  }
+})
 
 router.get('/trip/:tripId', async (req: Request, res: Response) => {
   try {
@@ -44,7 +81,7 @@ router.get('/trip/:tripId', async (req: Request, res: Response) => {
   }
 })
 
-// GET /:id — get all seats for a bus (public: allow guests to view and select seats)
+// GET /:id — get all seats for a bus
 router.get('/:id', async (req: Request, res: Response) => {
   try {
     const busId = req.params.id as string

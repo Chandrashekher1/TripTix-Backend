@@ -53,6 +53,7 @@ const BusSchema = new mongoose_1.Schema({
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now },
 });
+BusSchema.index({ routesId: 1 });
 const BusModel = mongoose_1.default.model('Buses', BusSchema);
 exports.default = BusModel;
 //# sourceMappingURL=buses.js.map

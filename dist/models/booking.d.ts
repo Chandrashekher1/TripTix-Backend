@@ -20,6 +20,7 @@ export interface IBooking extends Document {
     seatIds: Types.ObjectId[];
     passengerDetails: IPassenger[];
     cancelledSeats: ICancelledSeat[];
+    pendingCancellationId?: Types.ObjectId;
     status: 'confirmed' | 'partially_cancelled' | 'cancelled';
     razorpayOrderId?: string;
     razorpayPaymentId?: string;

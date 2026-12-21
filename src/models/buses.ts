@@ -40,6 +40,8 @@ const BusSchema = new Schema<IBus>({
   updatedAt: { type: Date, default: Date.now },
 })
 
+BusSchema.index({ routesId: 1 })
+
 const BusModel: Model<IBus> = mongoose.model<IBus>('Buses', BusSchema)
 
 export default BusModel

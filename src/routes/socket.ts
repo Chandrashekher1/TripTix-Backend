@@ -10,6 +10,7 @@ interface TripPayload {
 
 interface SeatsPayload extends TripPayload {
   seatIds: string[]
+  lockId?: string
 }
 
 type Ack = (response: Record<string, unknown>) => void
@@ -64,7 +65,7 @@ const handleSocketConnection = (io: Server): void => {
 
     socket.on('unlockSeats', async (payload: SeatsPayload, ack?: Ack) => {
       try {
-        const released = await unlockSeats(payload?.tripId, payload?.seatIds, userId)
+        const released = await unlockSeats(payload?.tripId, payload?.seatIds, userId, payload?.lockId)
         if (released.length > 0) {
           io.to(tripRoom(payload.tripId)).emit('seatsUpdated', {
             tripId: payload.tripId,

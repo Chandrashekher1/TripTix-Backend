@@ -10,6 +10,7 @@ export interface ITripSeat extends Document {
   lockedUntil: Date | null
 
   lockId: string | null
+  bookingId?: Types.ObjectId | null
   createdAt: Date
   updatedAt: Date
 }
@@ -22,6 +23,7 @@ const TripSeatSchema = new Schema<ITripSeat>(
     lockedBy: { type: Schema.Types.ObjectId, ref: 'users', default: null },
     lockedUntil: { type: Date, default: null },
     lockId: { type: String, default: null },
+    bookingId: { type: Schema.Types.ObjectId, ref: 'Booking', default: null },
   },
   { timestamps: true }
 )

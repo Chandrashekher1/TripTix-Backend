@@ -9,9 +9,9 @@ const auth_1 = __importDefault(require("../middleware/auth"));
 const admin_1 = __importDefault(require("../middleware/admin"));
 const storage_1 = require("../config/storage");
 const buses_1 = __importDefault(require("../models/buses"));
-const seat_1 = require("../models/seat");
 const routes_1 = require("../models/routes");
 const trip_1 = require("../models/trip");
+const tripSeat_1 = require("../models/tripSeat");
 const booking_1 = require("../models/booking");
 const security_1 = require("../middleware/security");
 const router = express_1.default.Router();
@@ -176,11 +176,11 @@ router.get('/topRated', async (_req, res) => {
         return res.status(500).json({ success: false, message: 'Internal server error.', error: error.message });
     }
 });
-// GET / — search buses by origin, destination, date
+// GET / — search buses by origin and destination, with next-trip availability
 router.get('/', async (req, res) => {
     try {
         const { origin, destination } = req.query;
-        if (!origin || !destination) {
+        if (typeof origin !== 'string' || typeof destination !== 'string' || !origin.trim() || !destination.trim()) {
             return res.status(400).json({ message: 'Missing required fields: origin, destination' });
         }
         const route = await routes_1.Routes.findOne({
@@ -189,11 +189,38 @@ router.get('/', async (req, res) => {
         }).collation({ locale: 'en', strength: 2 });
         if (!route)
             return res.status(404).json({ message: 'Route not found' });
-        const rawBuses = await buses_1.default.find({ routesId: route._id }).populate('routesId');
-        const buses = rawBuses.map((bus) => bus.toObject());
-        await Promise.all(buses.map(async (bus) => {
-            bus.availableSeats = await seat_1.Seat.countDocuments({ busId: bus._id, status: 'available' });
-        }));
+        const rawBuses = await buses_1.default.find({ routesId: route._id }).populate('routesId').lean();
+        if (rawBuses.length === 0)
+            return res.json([]);
+        const now = new Date();
+        const nextTrips = await trip_1.Trip.aggregate([
+            { $match: { busId: { $in: rawBuses.map((bus) => bus._id) }, departureDate: { $gte: now } } },
+            { $sort: { busId: 1, departureDate: 1 } },
+            { $group: { _id: '$busId', tripId: { $first: '$_id' }, departureDate: { $first: '$departureDate' } } },
+        ]);
+        const seatCounts = await tripSeat_1.TripSeat.aggregate([
+            {
+                $match: {
+                    tripId: { $in: nextTrips.map((trip) => trip.tripId) },
+                    $or: [
+                        { status: 'available' },
+                        { status: 'locked', lockedUntil: { $lte: now } },
+                    ],
+                },
+            },
+            { $group: { _id: '$tripId', availableSeats: { $sum: 1 } } },
+        ]);
+        const tripsByBus = new Map(nextTrips.map((trip) => [trip._id.toString(), trip]));
+        const seatsByTrip = new Map(seatCounts.map((count) => [count._id.toString(), count.availableSeats]));
+        const buses = rawBuses.map((bus) => {
+            const nextTrip = tripsByBus.get(bus._id.toString());
+            return {
+                ...bus,
+                tripId: nextTrip?.tripId ?? null,
+                departureDate: nextTrip?.departureDate ?? null,
+                availableSeats: nextTrip ? seatsByTrip.get(nextTrip.tripId.toString()) ?? 0 : 0,
+            };
+        });
         return res.json(buses);
     }
     catch (err) {

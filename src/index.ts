@@ -7,6 +7,8 @@ import connectDB from './config/db'
 import setupRoutes from './startup/routes'
 import handleSocketConnection from './routes/socket'
 import { startLockExpiryWorker } from './services/lockExpiryWorker'
+import { startPaymentReconciliationWorker } from './services/paymentReconciliationWorker'
+import { startSeatCancellationWorker } from './services/seatCancellationService'
 
 const app = express()
 const server = http.createServer(app)
@@ -41,7 +43,11 @@ app.use(
 )
 
 setupRoutes(app)
-connectDB().then(() => startLockExpiryWorker(io))
+connectDB().then(() => {
+  startLockExpiryWorker(io)
+  startPaymentReconciliationWorker()
+  startSeatCancellationWorker()
+})
 
 const PORT = process.env.PORT || 3000
 server.listen(PORT, () => {

@@ -58,6 +58,7 @@ const BookingSchema = new mongoose_1.Schema({
             cancelledAt: { type: Date, default: Date.now },
         },
     ],
+    pendingCancellationId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'SeatCancellation' },
     status: {
         type: String,
         required: true,

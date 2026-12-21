@@ -9,10 +9,7 @@ export interface FulfillPaymentResult {
     payment?: InstanceType<typeof PaymentModel> | null;
     alreadyProcessed?: boolean;
 }
-/**
- * Shared atomic fulfillment function used by both client /verify and server-to-server /webhook.
- * Ensures strict idempotency: if already fulfilled, skips writes and returns existing booking.
- */
+/** Shared captured-payment fulfillment for both verification and webhooks. */
 export declare function fulfillPayment({ orderId, paymentId, passengerDetails, }: {
     orderId: string;
     paymentId: string;

@@ -23,6 +23,7 @@ export interface IBooking extends Document {
   seatIds: Types.ObjectId[]
   passengerDetails: IPassenger[]
   cancelledSeats: ICancelledSeat[]
+  pendingCancellationId?: Types.ObjectId
   status: 'confirmed' | 'partially_cancelled' | 'cancelled'
   razorpayOrderId?: string
   razorpayPaymentId?: string
@@ -52,6 +53,7 @@ const BookingSchema = new Schema<IBooking>({
       cancelledAt: { type: Date, default: Date.now },
     },
   ],
+  pendingCancellationId: { type: Schema.Types.ObjectId, ref: 'SeatCancellation' },
   status: {
     type: String,
     required: true,
