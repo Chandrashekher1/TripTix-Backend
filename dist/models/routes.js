@@ -34,11 +34,18 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.Routes = void 0;
+exports.stationPairFilter = stationPairFilter;
 const mongoose_1 = __importStar(require("mongoose"));
+const security_1 = require("../middleware/security");
 const RoutesSchema = new mongoose_1.Schema({
-    origin: { type: String, required: true, lowercase: true },
-    destination: { type: String, required: true, lowercase: true },
+    origin: { type: String, required: true, lowercase: true, trim: true },
+    destination: { type: String, required: true, lowercase: true, trim: true },
     distance: { type: Number, required: true },
 });
 exports.Routes = mongoose_1.default.model('Routes', RoutesSchema);
+// Older station records can contain padding. Match both endpoints exactly after trimming.
+function stationPairFilter(origin, destination) {
+    const station = (name) => new RegExp('^\\s*' + (0, security_1.escapeRegex)(name.trim()) + '\\s*$', 'i');
+    return { origin: station(origin), destination: station(destination) };
+}
 //# sourceMappingURL=routes.js.map

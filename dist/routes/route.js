@@ -22,10 +22,10 @@ router.get('/all', async (_req, res) => {
 router.get('/', async (req, res) => {
     try {
         const { origin, destination } = req.query;
-        if (!origin || !destination) {
+        if (typeof origin !== 'string' || typeof destination !== 'string' || !origin.trim() || !destination.trim()) {
             return res.status(400).json({ message: 'Missing origin or destination.' });
         }
-        const route = await routes_1.Routes.findOne({ origin, destination });
+        const route = await routes_1.Routes.findOne((0, routes_1.stationPairFilter)(origin, destination));
         if (!route)
             return res.status(404).json({ message: 'No routes found.' });
         return res.json({ success: true, data: route });
@@ -49,10 +49,10 @@ router.get('/admin/all', [auth_1.default, admin_1.default], async (_req, res) =>
 router.post('/', [auth_1.default, admin_1.default], async (req, res) => {
     try {
         const { origin, destination, distance } = req.body;
-        if (!origin || !destination || !distance) {
+        if (typeof origin !== 'string' || typeof destination !== 'string' || !origin.trim() || !destination.trim() || !distance) {
             return res.status(400).json({ message: 'Missing or invalid fields: origin, destination, distance' });
         }
-        const existingRoute = await routes_1.Routes.findOne({ origin, destination });
+        const existingRoute = await routes_1.Routes.findOne((0, routes_1.stationPairFilter)(origin, destination));
         if (existingRoute)
             return res.status(409).json({ message: 'Route already exists' });
         let route = new routes_1.Routes({ origin, destination, distance });
@@ -68,7 +68,7 @@ router.post('/', [auth_1.default, admin_1.default], async (req, res) => {
 router.patch('/:id', [auth_1.default, admin_1.default], async (req, res) => {
     try {
         const { origin, destination, distance } = req.body;
-        const route = await routes_1.Routes.findByIdAndUpdate(req.params.id, { origin, destination, distance }, { new: true });
+        const route = await routes_1.Routes.findByIdAndUpdate(req.params.id, { origin, destination, distance }, { new: true, runValidators: true });
         if (!route)
             return res.status(404).json({ message: 'Route not found.' });
         return res.json({ success: true, data: route });

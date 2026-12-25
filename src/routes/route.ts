@@ -1,7 +1,7 @@
 import express, { Response } from 'express'
 import auth from '../middleware/auth'
 import admin from '../middleware/admin'
-import { Routes } from '../models/routes'
+import { Routes, stationPairFilter } from '../models/routes'
 import { AuthRequest } from '../types'
 
 const router = express.Router()
@@ -20,11 +20,11 @@ router.get('/all', async (_req: AuthRequest, res: Response) => {
 router.get('/', async (req: AuthRequest, res: Response) => {
   try {
     const { origin, destination } = req.query as { origin?: string; destination?: string }
-    if (!origin || !destination) {
+    if (typeof origin !== 'string' || typeof destination !== 'string' || !origin.trim() || !destination.trim()) {
       return res.status(400).json({ message: 'Missing origin or destination.' })
     }
 
-    const route = await Routes.findOne({ origin, destination })
+    const route = await Routes.findOne(stationPairFilter(origin, destination))
     if (!route) return res.status(404).json({ message: 'No routes found.' })
 
     return res.json({ success: true, data: route })
@@ -53,11 +53,11 @@ router.post('/', [auth, admin], async (req: AuthRequest, res: Response) => {
       distance: number
     }
 
-    if (!origin || !destination || !distance) {
+    if (typeof origin !== 'string' || typeof destination !== 'string' || !origin.trim() || !destination.trim() || !distance) {
       return res.status(400).json({ message: 'Missing or invalid fields: origin, destination, distance' })
     }
 
-    const existingRoute = await Routes.findOne({ origin, destination })
+    const existingRoute = await Routes.findOne(stationPairFilter(origin, destination))
     if (existingRoute) return res.status(409).json({ message: 'Route already exists' })
 
     let route = new Routes({ origin, destination, distance })
@@ -82,7 +82,7 @@ router.patch('/:id', [auth, admin], async (req: AuthRequest, res: Response) => {
     const route = await Routes.findByIdAndUpdate(
       req.params.id,
       { origin, destination, distance },
-      { new: true }
+      { new: true, runValidators: true }
     )
 
     if (!route) return res.status(404).json({ message: 'Route not found.' })

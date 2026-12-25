@@ -4,7 +4,7 @@ import auth from '../middleware/auth'
 import admin from '../middleware/admin'
 import { uploadMultiple } from '../config/storage'
 import BusModel from '../models/buses'
-import { Routes } from '../models/routes'
+import { Routes, stationPairFilter } from '../models/routes'
 import { Trip } from '../models/trip'
 import { listDepartures, startOfTravelDate } from '../services/dailySchedule'
 import { Booking } from '../models/booking'
@@ -193,16 +193,12 @@ router.get('/', async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: 'Missing required fields: origin, destination' })
     }
 
-    const route = await Routes.findOne({
-      origin: origin.trim(),
-      destination: destination.trim(),
-    }).collation({ locale: 'en', strength: 2 })
-    if (!route) return res.status(404).json({ message: 'Route not found' })
-
     const date = req.query.date
     if (date !== undefined && typeof date !== 'string') return res.status(400).json({ message: 'Invalid travel date.' })
     if (date !== undefined) startOfTravelDate(date)
-    const buses = await BusModel.find({ routesId: route._id }).populate('routesId').lean()
+    const routes = await Routes.find(stationPairFilter(origin, destination)).select('_id').lean()
+    if (!routes.length) return res.json([])
+    const buses = await BusModel.find({ routesId: { $in: routes.map(route => route._id) } }).populate('routesId').lean()
     return res.json(await listDepartures(buses, date))
   } catch (err) {
     if (err instanceof RangeError) return res.status(400).json({ message: err.message })

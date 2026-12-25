@@ -187,18 +187,15 @@ router.get('/', async (req, res) => {
         if (typeof origin !== 'string' || typeof destination !== 'string' || !origin.trim() || !destination.trim()) {
             return res.status(400).json({ message: 'Missing required fields: origin, destination' });
         }
-        const route = await routes_1.Routes.findOne({
-            origin: origin.trim(),
-            destination: destination.trim(),
-        }).collation({ locale: 'en', strength: 2 });
-        if (!route)
-            return res.status(404).json({ message: 'Route not found' });
         const date = req.query.date;
         if (date !== undefined && typeof date !== 'string')
             return res.status(400).json({ message: 'Invalid travel date.' });
         if (date !== undefined)
             (0, dailySchedule_1.startOfTravelDate)(date);
-        const buses = await buses_1.default.find({ routesId: route._id }).populate('routesId').lean();
+        const routes = await routes_1.Routes.find((0, routes_1.stationPairFilter)(origin, destination)).select('_id').lean();
+        if (!routes.length)
+            return res.json([]);
+        const buses = await buses_1.default.find({ routesId: { $in: routes.map(route => route._id) } }).populate('routesId').lean();
         return res.json(await (0, dailySchedule_1.listDepartures)(buses, date));
     }
     catch (err) {
