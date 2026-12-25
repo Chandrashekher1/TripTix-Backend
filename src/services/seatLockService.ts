@@ -1,3 +1,4 @@
+import { Trip } from '../models/trip'
 import { randomUUID } from 'crypto'
 import mongoose, { Types } from 'mongoose'
 import { TripSeat } from '../models/tripSeat'
@@ -64,6 +65,8 @@ export async function lockSeats(
   const session = await mongoose.startSession()
   try {
     await session.withTransaction(async () => {
+      const upcoming = await Trip.exists({ _id: tripObjectId, departureDate: { $gt: now } }).session(session)
+      if (!upcoming) throw new SeatLockError('SEATS_UNAVAILABLE', 'This departure is no longer available.')
       const result = await TripSeat.updateMany(
         {
           _id: { $in: seatObjectIds },

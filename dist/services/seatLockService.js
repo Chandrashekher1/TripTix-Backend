@@ -38,6 +38,7 @@ exports.lockSeats = lockSeats;
 exports.unlockSeats = unlockSeats;
 exports.releaseExpiredLock = releaseExpiredLock;
 exports.releaseExpiredLocks = releaseExpiredLocks;
+const trip_1 = require("../models/trip");
 const crypto_1 = require("crypto");
 const mongoose_1 = __importStar(require("mongoose"));
 const tripSeat_1 = require("../models/tripSeat");
@@ -82,6 +83,9 @@ async function lockSeats(tripId, seatIds, userId, options = {}) {
     const session = await mongoose_1.default.startSession();
     try {
         await session.withTransaction(async () => {
+            const upcoming = await trip_1.Trip.exists({ _id: tripObjectId, departureDate: { $gt: now } }).session(session);
+            if (!upcoming)
+                throw new SeatLockError('SEATS_UNAVAILABLE', 'This departure is no longer available.');
             const result = await tripSeat_1.TripSeat.updateMany({
                 _id: { $in: seatObjectIds },
                 tripId: tripObjectId,

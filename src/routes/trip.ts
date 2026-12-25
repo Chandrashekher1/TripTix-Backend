@@ -3,6 +3,8 @@ import mongoose, { isValidObjectId } from 'mongoose'
 import auth from '../middleware/auth'
 import admin from '../middleware/admin'
 import { Trip } from '../models/trip'
+import BusModel from '../models/buses'
+import { ensureDailyTrips, startOfTravelDate, travelDate, SCHEDULE_DAYS } from '../services/dailySchedule'
 import { TripSeat } from '../models/tripSeat'
 import { createTrip, TripServiceError } from '../services/tripService'
 import { AuthRequest } from '../types'
@@ -16,9 +18,27 @@ router.get('/', async (req: AuthRequest, res: Response) => {
     if (!busId || !isValidObjectId(busId)) {
       return res.status(400).json({ message: 'A valid busId is required.' })
     }
-    const trips = await Trip.find({ busId }).sort({ departureDate: 1 })
+    const bus = await BusModel.findById(busId).select('dep_time arrivalTime').lean()
+    if (!bus) return res.status(404).json({ message: 'Bus not found.' })
+    const now = new Date()
+    const date = req.query.date
+    if (date !== undefined && typeof date !== 'string') return res.status(400).json({ message: 'Invalid travel date.' })
+    const start = startOfTravelDate(date ?? travelDate(now))
+    const end = new Date(start.getTime() + (date ? 1 : SCHEDULE_DAYS) * 86400000)
+    if (end <= now) return res.json({ success: true, data: [] })
+    await ensureDailyTrips([bus], start, date ? 1 : SCHEDULE_DAYS, now)
+    const selectedTripId = req.query.selectedTripId
+    if (selectedTripId !== undefined && (typeof selectedTripId !== 'string' || !isValidObjectId(selectedTripId))) {
+      return res.status(400).json({ message: 'Invalid selected trip ID.' })
+    }
+    const range = { departureDate: { $gt: now, $gte: start, $lt: end } }
+    const filter = selectedTripId && !date
+      ? { busId, $or: [range, { _id: selectedTripId, departureDate: { $gt: now } }] }
+      : { busId, ...range }
+    const trips = await Trip.find(filter).sort({ departureDate: 1 })
     return res.json({ success: true, data: trips })
   } catch (err) {
+    if (err instanceof RangeError) return res.status(400).json({ message: err.message })
     const error = err as Error
     return res.status(500).json({ success: false, message: 'Internal Server error.', error: error.message })
   }

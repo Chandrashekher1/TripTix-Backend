@@ -41,6 +41,8 @@ const mongoose_1 = __importStar(require("mongoose"));
 const auth_1 = __importDefault(require("../middleware/auth"));
 const admin_1 = __importDefault(require("../middleware/admin"));
 const trip_1 = require("../models/trip");
+const buses_1 = __importDefault(require("../models/buses"));
+const dailySchedule_1 = require("../services/dailySchedule");
 const tripSeat_1 = require("../models/tripSeat");
 const tripService_1 = require("../services/tripService");
 const router = express_1.default.Router();
@@ -50,10 +52,32 @@ router.get('/', async (req, res) => {
         if (!busId || !(0, mongoose_1.isValidObjectId)(busId)) {
             return res.status(400).json({ message: 'A valid busId is required.' });
         }
-        const trips = await trip_1.Trip.find({ busId }).sort({ departureDate: 1 });
+        const bus = await buses_1.default.findById(busId).select('dep_time arrivalTime').lean();
+        if (!bus)
+            return res.status(404).json({ message: 'Bus not found.' });
+        const now = new Date();
+        const date = req.query.date;
+        if (date !== undefined && typeof date !== 'string')
+            return res.status(400).json({ message: 'Invalid travel date.' });
+        const start = (0, dailySchedule_1.startOfTravelDate)(date ?? (0, dailySchedule_1.travelDate)(now));
+        const end = new Date(start.getTime() + (date ? 1 : dailySchedule_1.SCHEDULE_DAYS) * 86400000);
+        if (end <= now)
+            return res.json({ success: true, data: [] });
+        await (0, dailySchedule_1.ensureDailyTrips)([bus], start, date ? 1 : dailySchedule_1.SCHEDULE_DAYS, now);
+        const selectedTripId = req.query.selectedTripId;
+        if (selectedTripId !== undefined && (typeof selectedTripId !== 'string' || !(0, mongoose_1.isValidObjectId)(selectedTripId))) {
+            return res.status(400).json({ message: 'Invalid selected trip ID.' });
+        }
+        const range = { departureDate: { $gt: now, $gte: start, $lt: end } };
+        const filter = selectedTripId && !date
+            ? { busId, $or: [range, { _id: selectedTripId, departureDate: { $gt: now } }] }
+            : { busId, ...range };
+        const trips = await trip_1.Trip.find(filter).sort({ departureDate: 1 });
         return res.json({ success: true, data: trips });
     }
     catch (err) {
+        if (err instanceof RangeError)
+            return res.status(400).json({ message: err.message });
         const error = err;
         return res.status(500).json({ success: false, message: 'Internal Server error.', error: error.message });
     }

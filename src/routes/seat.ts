@@ -53,6 +53,9 @@ router.get('/trip/:tripId', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Invalid trip ID' })
     }
 
+    if (!await Trip.exists({ _id: tripId, departureDate: { $gt: new Date() } })) {
+      return res.status(404).json({ message: 'This departure is no longer available.' })
+    }
     const tripSeats = await TripSeat.find({ tripId })
       .select('_id status seatId lockedUntil')
       .populate('seatId', 'seatNumber seatPreference')

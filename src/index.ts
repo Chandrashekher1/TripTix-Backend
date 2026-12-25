@@ -1,4 +1,5 @@
 import 'dotenv/config'
+import { startDailySchedule } from './services/dailySchedule'
 import http from 'http'
 import cors from 'cors'
 import express from 'express'
@@ -47,6 +48,7 @@ connectDB().then(() => {
   startLockExpiryWorker(io)
   startPaymentReconciliationWorker()
   startSeatCancellationWorker()
+  startDailySchedule()
 })
 
 const PORT = process.env.PORT || 3000

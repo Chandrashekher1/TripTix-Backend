@@ -4,6 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 require("dotenv/config");
+const dailySchedule_1 = require("./services/dailySchedule");
 const http_1 = __importDefault(require("http"));
 const cors_1 = __importDefault(require("cors"));
 const express_1 = __importDefault(require("express"));
@@ -39,6 +40,7 @@ app.use((0, cors_1.default)({
     (0, lockExpiryWorker_1.startLockExpiryWorker)(io);
     (0, paymentReconciliationWorker_1.startPaymentReconciliationWorker)();
     (0, seatCancellationService_1.startSeatCancellationWorker)();
+    (0, dailySchedule_1.startDailySchedule)();
 });
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {

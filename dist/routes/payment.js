@@ -161,6 +161,8 @@ router.post('/create-order', auth_1.default, async (req, res) => {
         if (!trip) {
             return res.status(404).json({ success: false, message: 'Trip not found.' });
         }
+        if (trip.departureDate <= new Date())
+            return res.status(409).json({ success: false, message: 'This trip has already departed.' });
         const bus = trip.busId;
         if (!bus) {
             return res.status(404).json({ success: false, message: 'Bus not found.' });

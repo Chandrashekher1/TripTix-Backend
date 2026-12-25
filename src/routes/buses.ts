@@ -6,7 +6,7 @@ import { uploadMultiple } from '../config/storage'
 import BusModel from '../models/buses'
 import { Routes } from '../models/routes'
 import { Trip } from '../models/trip'
-import { TripSeat } from '../models/tripSeat'
+import { listDepartures, startOfTravelDate } from '../services/dailySchedule'
 import { Booking } from '../models/booking'
 import { AuthRequest } from '../types'
 import { escapeRegex } from '../middleware/security'
@@ -171,19 +171,21 @@ router.get('/track', async (req: AuthRequest, res: Response) => {
   }
 })
 
-// GET /topRated — all buses with routes populated
-router.get('/topRated', async (_req: AuthRequest, res: Response) => {
+// Show the next bookable departure for each operator, highest ratings first.
+router.get('/topRated', async (req: AuthRequest, res: Response) => {
   try {
-    const buses = await BusModel.find().populate('routesId')
-    if (!buses) return res.status(404).json({ message: 'Route not found' })
-    return res.json(buses)
+    const date = req.query.date
+    if (date !== undefined && typeof date !== 'string') return res.status(400).json({ message: 'Invalid travel date.' })
+    if (date !== undefined) startOfTravelDate(date)
+    const buses = await BusModel.find().sort({ rating: -1, _id: 1 }).populate('routesId').lean()
+    return res.json(await listDepartures(buses, date))
   } catch (err) {
-    const error = err as Error
-    return res.status(500).json({ success: false, message: 'Internal server error.', error: error.message })
+    if (err instanceof RangeError) return res.status(400).json({ message: err.message })
+    return res.status(500).json({ success: false, message: 'Could not load upcoming departures.' })
   }
 })
 
-// GET / — search buses by origin and destination, with next-trip availability
+// GET / — search by origin, destination and optional Indian travel date
 router.get('/', async (req: AuthRequest, res: Response) => {
   try {
     const { origin, destination } = req.query as { origin?: string; destination?: string }
@@ -197,47 +199,13 @@ router.get('/', async (req: AuthRequest, res: Response) => {
     }).collation({ locale: 'en', strength: 2 })
     if (!route) return res.status(404).json({ message: 'Route not found' })
 
-    const rawBuses = await BusModel.find({ routesId: route._id }).populate('routesId').lean()
-    if (rawBuses.length === 0) return res.json([])
-
-    const now = new Date()
-    const nextTrips = await Trip.aggregate<{
-      _id: Types.ObjectId
-      tripId: Types.ObjectId
-      departureDate: Date
-    }>([
-      { $match: { busId: { $in: rawBuses.map((bus) => bus._id) }, departureDate: { $gte: now } } },
-      { $sort: { busId: 1, departureDate: 1 } },
-      { $group: { _id: '$busId', tripId: { $first: '$_id' }, departureDate: { $first: '$departureDate' } } },
-    ])
-
-    const seatCounts = await TripSeat.aggregate<{ _id: Types.ObjectId; availableSeats: number }>([
-      {
-        $match: {
-          tripId: { $in: nextTrips.map((trip) => trip.tripId) },
-          $or: [
-            { status: 'available' },
-            { status: 'locked', lockedUntil: { $lte: now } },
-          ],
-        },
-      },
-      { $group: { _id: '$tripId', availableSeats: { $sum: 1 } } },
-    ])
-
-    const tripsByBus = new Map(nextTrips.map((trip) => [trip._id.toString(), trip]))
-    const seatsByTrip = new Map(seatCounts.map((count) => [count._id.toString(), count.availableSeats]))
-    const buses = rawBuses.map((bus) => {
-      const nextTrip = tripsByBus.get(bus._id.toString())
-      return {
-        ...bus,
-        tripId: nextTrip?.tripId ?? null,
-        departureDate: nextTrip?.departureDate ?? null,
-        availableSeats: nextTrip ? seatsByTrip.get(nextTrip.tripId.toString()) ?? 0 : 0,
-      }
-    })
-
-    return res.json(buses)
+    const date = req.query.date
+    if (date !== undefined && typeof date !== 'string') return res.status(400).json({ message: 'Invalid travel date.' })
+    if (date !== undefined) startOfTravelDate(date)
+    const buses = await BusModel.find({ routesId: route._id }).populate('routesId').lean()
+    return res.json(await listDepartures(buses, date))
   } catch (err) {
+    if (err instanceof RangeError) return res.status(400).json({ message: err.message })
     const error = err as Error
     return res.status(500).json({ success: false, message: 'Internal server error.', error: error.message })
   }
